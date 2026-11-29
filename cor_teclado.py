@@ -6,6 +6,7 @@ clonado na pasta "aula-f75-hub" ao lado deste arquivo.
   python cor_teclado.py --ler     so le o teclado e salva o backup (nao grava nada)
   python cor_teclado.py           grava a cor do sistema atual
   python cor_teclado.py 00ffff    grava outra cor
+  python cor_teclado.py ffffff f3=00ff00 lctrl=000000    cor diferente em algumas teclas
 """
 
 import sys
@@ -13,7 +14,9 @@ import time
 from pathlib import Path
 
 # ---------------- configuracao ----------------
-CORES = {"win32": "ff0000", "linux": "8000ff"}
+CORES = {"win32": "ff0000", "linux": "ffffff"}
+# teclas com cor propria (000000 = apagada), ex.: {"f3": "00ff00", "lctrl": "000000"}
+TECLAS = {"win32": {}, "linux": {"esc": "ff0000", "enter": "ff0000", "f3": "ff0000", "lctrl": "ff0000"}}
 BRILHO = 7  # 0 a 9
 # ----------------------------------------------
 
@@ -104,7 +107,18 @@ def salvar_backup(kb: Keyboard) -> None:
             print("backup salvo:", arquivo)
 
 
-def aplicar(kb: Keyboard, rgb: tuple[int, int, int]) -> None:
+def montar_cores(rgb: tuple[int, int, int], teclas: dict[str, str]) -> dict[int, tuple[int, int, int]]:
+    """{indice: (r, g, b)} de todas as teclas, com as excecoes por nome."""
+    nomes = {nome: indice for indice, nome, *_ in K.KEYS}
+    desconhecidas = sorted(set(teclas) - set(nomes))
+    if desconhecidas:
+        raise ValueError(f"tecla desconhecida: {', '.join(desconhecidas)}")
+    cores = {indice: rgb for indice in nomes.values()}
+    cores.update({nomes[nome]: P.parse_rgb(cor) for nome, cor in teclas.items()})
+    return cores
+
+
+def aplicar(kb: Keyboard, cores: dict[int, tuple[int, int, int]]) -> None:
     led = kb.get_led()
     antes = led.to_bytes()
     custom = P.EFFECT_BY_NAME["custom"].hw
@@ -114,14 +128,18 @@ def aplicar(kb: Keyboard, rgb: tuple[int, int, int]) -> None:
     led.set_slot(custom, ajuste)
     if led.to_bytes() != antes:
         kb.set_led(led)
-    kb.set_custom(P.custom_from_colors({indice: rgb for indice, *_ in K.KEYS}))
+    kb.set_custom(P.custom_from_colors(cores))
 
 
 def main(args: list[str]) -> int:
     so_ler = "--ler" in args
-    cores = [a for a in args if not a.startswith("--")]
+    valores = [a for a in args if not a.startswith("--")]
+    base = [a for a in valores if "=" not in a]
+    excecoes = dict(a.lower().split("=", 1) for a in valores if "=" in a)
     try:
-        rgb = P.parse_rgb(cores[0] if cores else CORES[sys.platform])
+        rgb = P.parse_rgb(base[0] if base else CORES[sys.platform])
+        # sem argumentos, valem as excecoes configuradas para o sistema
+        cores = montar_cores(rgb, excecoes if valores else TECLAS[sys.platform])
         # no login o USB pode demorar alguns segundos
         for _ in range(10):
             if any(d["mode"] == "wired" for d in find_devices()):
@@ -139,7 +157,7 @@ def main(args: list[str]) -> int:
                 led = kb.get_led()
                 print(f"Leitura OK. Efeito atual: {led.effect}")
             else:
-                aplicar(kb, rgb)
+                aplicar(kb, cores)
                 print("Cor aplicada:", P.rgb_hex(rgb))
     except (AulaError, OSError, KeyError, ValueError) as erro:
         print("Erro:", erro)
